@@ -36,7 +36,7 @@ import Brand from "../../models/brand.model";
 import PhysicalTraceabilityDataSpinnerSample from "../../models/physical-traceability-data-spinner-sample.model";
 import BaleSelection from "../../models/bale-selection.model";
 import GinBale from "../../models/gin-bale.model";
-import { _getGinnerProcessTracingChartData } from "../ginner";
+import { _getGinnerProcessTracingChartData, _getGinnerBackwardQRTracingData } from "../ginner";
 import CombernoilGeneration from "../../models/combernoil_generation.model";
 import SpinCombernoilSale from "../../models/spin_combernoil_sale.model";
 import GinToGinSale from "../../models/gin-to-gin-sale.model";
@@ -3906,6 +3906,105 @@ const createIndexes = async () => {
   }
 };
 
+const _getSpinnerQRBackwardTracingData = async (salesId:number) => {
+
+  const spinSale = await SpinSales.findOne({
+      attributes: [
+        "id",
+        "date",
+        "buyer_type",
+        "buyer_id",
+        "knitter_id",
+        "invoice_no",
+        "batch_lot_no",
+        "total_qty",
+        "no_of_boxes",
+        "box_ids",
+        "yarn_type",
+        "yarn_count",
+        "reel_lot_no",
+        "spinner_id",
+      ],
+      include: [
+        {
+          model: Spinner,
+          as: "spinner",
+          attributes: ["id", "name", "address", 'longitude', 'latitude', 'org_logo', 'org_photo'],
+        },
+      ],
+        where: {
+        id: salesId,
+      },
+    });
+
+
+  let spinProcessIds = await SpinProcessYarnSelection.findAll({
+      where: { sales_id: salesId },
+      attributes: ["id", "spin_process_id"],
+    });
+
+  const processIds = spinProcessIds
+    ? spinProcessIds.map((obj: any) => obj.dataValues.spin_process_id)
+    : [];
+
+  let batchSpinData = await 
+    SpinProcess.findAll({
+    where: { id: {
+              [Op.in]: processIds,
+            }},
+    });
+
+  let spinnerProcess = await Promise.all(
+    batchSpinData.map(async (spin: any) => {
+      spin = spin.toJSON();
+
+      // Fetch lintSele for spin
+      let lintIds = await LintSelections.findAll({
+        where: {
+          process_id: spin.id,
+        },
+      });
+
+      // Fetch ginSales for spin
+      spin.ginData = await Promise.all(
+        lintIds.map(async (lintSeleItem: any) => {
+          if(lintSeleItem.lint_id){
+            let ginSale = await _getGinnerBackwardQRTracingData(lintSeleItem.lint_id)
+          return {
+               ...ginSale, type: 'Ginner'
+              };
+          }
+        })
+      );
+
+      return spin;
+    })
+  );
+
+  const uniqueRecords = new Map();
+
+  // Flatten all fabric charts and deduplicate
+  const allFabricCharts = spinnerProcess.flatMap((item: any) => item.ginData || []);
+
+  allFabricCharts.forEach((record: any) => {
+    if (record.uniqueId && !uniqueRecords.has(record.uniqueId)) {
+      uniqueRecords.set(record.uniqueId, record);
+    } else if (!record.uniqueId) {
+      // Fallback deduplication for records without uniqueId
+      const fallbackKey = JSON.stringify({
+        id: record.id,
+        type: record.type,
+        name: record.name || record.processor_name
+      });
+      if (!uniqueRecords.has(fallbackKey)) {
+        uniqueRecords.set(fallbackKey, record);
+      }
+    }
+  });
+
+  return{...spinSale?.dataValues, children: Array.from(uniqueRecords.values())}; 
+};
+
 export {
   createSpinnerProcess,
   fetchSpinnerProcessPagination,
@@ -3942,4 +4041,5 @@ export {
   updateStatusComberNoil,
   fetchComberNoilTransactionList,
   _getSpinnerProcessTracingChartData,
+  _getSpinnerQRBackwardTracingData
 };

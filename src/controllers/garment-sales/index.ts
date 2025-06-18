@@ -58,8 +58,8 @@ import { formatDataForGarment } from '../../util/tracing-chart-data-formatter';
 import PhysicalTraceabilityDataGarment from "../../models/physical-traceability-data-garment.model";
 import PhysicalTraceabilityDataGarmentSample from "../../models/physical-traceability-data-garment-sample.model";
 import FabricType from "../../models/fabric-type.model";
-import { _getWeaverProcessTracingChartData } from "../weaver";
-import { _getKnitterProcessTracingChartData } from "../knitter";
+import { _getWeaverProcessTracingChartData, _getWeaverBackwardQRTracingData } from "../weaver";
+import { _getKnitterProcessTracingChartData, getKnitterBackwardTracingData } from "../knitter";
 import sequelize from "../../util/dbConn";
 import CompactingFabricSelections from "../../models/compacting-fabric-selection.model";
 import PrintingFabricSelection from "../../models/printing-fabric-selection.model";
@@ -2667,13 +2667,154 @@ const getGarmentProcessTracingChartData = async (req: Request, res: Response) =>
     }));
 
     const key = Object.keys(req.query)[0];
-    res.send(formatDataForGarment(req.query[key], garments));
-  } catch (error) {
-    console.error("Error processing garment data: ", error);
-    res.status(500).send({ error: "An error occurred while processing garment data." });
+    let data = formatDataForGarment(req.query[key], garments);  
+    return res.sendSuccess(res, data);
+  } catch (error: any) {
+    console.log(error);
+    return res.sendError(res, "An error occurred while processing garment data.", error);
   }
 };
 
+const getGarmentTraceabilityQR = async (req: Request, res: Response) => {
+  try {
+    const { salesId }: any = req.query;
+
+    if (!salesId) {
+      return res.sendError(res, "Need Sales Id ");
+    }
+
+    let include = [
+      {
+        model: Brand,
+        as: 'buyer',
+        attributes: ['id', 'brand_name']
+      },
+      {
+        model: Garment,
+        as: "garment",
+        attributes: ["id", "name", "address", 'longitude', 'latitude', 'org_logo', 'org_photo'],
+        include: [{
+          model: Country,
+          as: "country",
+        },
+        {
+          model: State,
+          as: "state",
+        },
+        {
+          model: District,
+          as: "district",
+        }]
+      },
+    ];
+
+    //fetch data with pagination
+    let sales = await GarmentSales.findOne({
+      attributes: ['id', 'date', 'fabric_order_ref', 'brand_order_ref', 'invoice_no', 'garment_size', 'style_mark_no', 'garment_type', 'color', 'total_no_of_boxes', 'total_no_of_pieces'],
+      where: { id: salesId },
+      include: include
+    });
+    let data: any = {};
+    let obj: any = {};
+    if (!sales) {
+      return res.sendSuccess(res, data);
+    }
+
+    let processSelection = await GarmentSelection.findAll({
+      where: {
+        sales_id: sales.dataValues.id,
+      },
+      attributes: ["id", "garment_id", "sales_id"],
+    });
+
+    const processIds = processSelection
+      ? processSelection.map((obj: any) => obj.dataValues.garment_id)
+      : [];
+
+
+    let garmentProcess = await GarmentProcess.findAll({ where: {
+            id: {
+              [Op.in]: processIds,
+            },
+          }, 
+          include: [
+            {
+              model: Garment,
+              as: "garment",
+            },
+          ] 
+        });
+
+    garmentProcess = await Promise.all(garmentProcess?.map(async (el: any) => {
+      el = el?.toJSON();
+      let fabricChart: any;
+
+      const garmentSelection = await FabricSelection.findAll({ where: { sales_id: el.id } });
+
+      const fabricChartPromises = garmentSelection?.map(async (process: any) => {
+        const { processor, fabric_id } = process?.dataValues;
+        let el: any = {};
+
+        if (['dying', 'printing', 'washing', 'compacting'].includes(processor)) {
+          if (fabric_id) {
+            let d = await _getFabricProcessTracingChartData(processor, fabric_id);
+            el = {...d, type: "Fabric"}
+          }
+        }
+        else if (processor === 'knitter' && fabric_id) {
+          const knitSale = await getKnitterBackwardTracingData(fabric_id)
+          if(knitSale){
+            el = {...knitSale, type: "Knitter"}
+          }
+        } else {
+          const weaverSale = await _getWeaverBackwardQRTracingData(fabric_id)
+          if(weaverSale){
+            el = {...weaverSale, type: "Weaver"}
+          }
+        }
+
+        console.log("=============", el)
+
+        return el;
+      });
+
+      // Resolve all fabric chart promises and assign the first non-null result to fabricChart
+      const fabricChartResults = await Promise.all(fabricChartPromises);
+      fabricChart = fabricChartResults?.flatMap(result => result !== null);
+      
+
+      el.fabricChart = fabricChartResults && fabricChartResults.length > 0 ? fabricChartResults: [];
+      return el;
+    }));
+
+    const uniqueRecords = new Map();
+
+    // Flatten all fabric charts and deduplicate
+    const allFabricCharts = garmentProcess.flatMap((item: any) => item.fabricChart || []);
+
+    allFabricCharts.forEach((record: any) => {
+      if (record.uniqueId && !uniqueRecords.has(record.uniqueId)) {
+        uniqueRecords.set(record.uniqueId, record);
+      } else if (!record.uniqueId) {
+        // Fallback deduplication for records without uniqueId
+        const fallbackKey = JSON.stringify({
+          id: record.id,
+          type: record.type,
+          name: record.name || record.processor_name
+        });
+        if (!uniqueRecords.has(fallbackKey)) {
+          uniqueRecords.set(fallbackKey, record);
+        }
+      }
+    });
+
+    data = {...sales?.dataValues, children: Array.from(uniqueRecords.values())};  
+    return res.sendSuccess(res, data);
+  } catch (error: any) {
+    console.log(error);
+    return res.sendError(res, "An error occurred while processing garment data.", error);
+  }
+};
 
 const garmentTraceabilityMap = async (req: Request, res: Response) => {
   const { salesId }: any = req.query;
@@ -4673,4 +4814,5 @@ export {
   exportGarmentTransactionList,
   getCOCDocumentData,
   updateCOCDoc,
+  getGarmentTraceabilityQR
 };

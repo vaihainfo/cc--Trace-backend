@@ -22,7 +22,7 @@ import SpinProcess from "../../models/spin-process.model";
 import SpinProcessYarnSelection from "../../models/spin-process-yarn-seletions.model";
 import { send_weaver_mail, send_physical_weaver_mail } from "../send-emails";
 import WeaverFabric from "../../models/weaver_fabric.model";
-import { _getSpinnerProcessTracingChartData } from "../spinner/index";
+import { _getSpinnerProcessTracingChartData, _getSpinnerQRBackwardTracingData } from "../spinner/index";
 import { formatDataFromWeaver } from "../../util/tracing-chart-data-formatter";
 import Country from "../../models/country.model";
 import PhysicalTraceabilityDataWeaver from "../../models/physical-traceability-data-weaver.model";
@@ -1985,6 +1985,102 @@ const exportWeaverTransactionList = async (req: Request, res: Response) => {
   }
 };
 
+const _getWeaverBackwardQRTracingData = async (
+  salesId:number
+) => {
+
+  const weavSales = await WeaverSales.findOne({
+    attributes: [
+      "id",
+      "date",
+      "buyer_type",
+      "buyer_id",
+      "invoice_no",
+      "batch_lot_no",
+      "total_yarn_qty",
+      "fabric_type",
+      "total_fabric_length",
+      "reel_lot_no",
+      "weaver_id",
+    ],
+    include: [
+      {
+        model: Weaver,
+        as: "weaver",
+        attributes: ["id", "name", "address", 'longitude', 'latitude', 'org_logo', 'org_photo'],
+      },
+    ],
+    where: {
+      id: salesId,
+    },
+    // raw: true, // Return raw data
+  });
+
+  const weaverChart = await WeaverFabricSelection.findAll({
+    where: { sales_id: salesId },
+  });
+
+  const processIds = weaverChart
+    ? weaverChart.map((obj: any) => obj.dataValues.fabric_id)
+    : [];
+
+
+  let weaverProcess = await WeaverProcess.findAll({
+     where: { id: {
+              [Op.in]: processIds,
+            }},
+  });
+
+  weaverProcess = await Promise.all(
+    weaverProcess.map(async (el: any) => {
+      el = el.toJSON();
+
+      let weavYarnIds = await YarnSelection.findAll({
+        where: {
+          sales_id: el.id,
+        }
+      });
+
+      if(weavYarnIds && weavYarnIds.length >0){
+      el.spinData = await Promise.all(
+        weavYarnIds.map(async (weavSeleItem: any) => {
+          if( weavSeleItem.yarn_id){
+              const knitSale = await _getSpinnerQRBackwardTracingData(weavSeleItem.yarn_id)
+              return {
+               ...knitSale, type: 'Spinner'
+              };
+            }
+        }));
+      }
+
+      return el;
+    })
+  );
+
+    const uniqueRecords = new Map();
+
+    // Flatten all fabric charts and deduplicate
+    const allFabricCharts = weaverProcess.flatMap((item: any) => item.spinData || []);
+
+    allFabricCharts.forEach((record: any) => {
+      if (record.uniqueId && !uniqueRecords.has(record.uniqueId)) {
+        uniqueRecords.set(record.uniqueId, record);
+      } else if (!record.uniqueId) {
+        // Fallback deduplication for records without uniqueId
+        const fallbackKey = JSON.stringify({
+          id: record.id,
+          type: record.type,
+          name: record.name || record.processor_name
+        });
+        if (!uniqueRecords.has(fallbackKey)) {
+          uniqueRecords.set(fallbackKey, record);
+        }
+      }
+    });
+
+  return {...weavSales?.dataValues, children: Array.from(uniqueRecords.values())}
+};
+
 export {
   createWeaverProcess,
   updateWeaverProcess,
@@ -2011,5 +2107,6 @@ export {
   chooseWeaverFabric,
   getWeaverProcessTracingChartData,
   exportWeaverTransactionList,
-  _getWeaverProcessTracingChartData
+  _getWeaverProcessTracingChartData,
+  _getWeaverBackwardQRTracingData
 };

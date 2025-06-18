@@ -22,7 +22,7 @@ import SpinProcessYarnSelection from "../../models/spin-process-yarn-seletions.m
 import SpinProcess from "../../models/spin-process.model";
 import { send_knitter_mail, send_physical_knitter_mail } from "../send-emails";
 import KnitFabric from "../../models/knit_fabric.model";
-import { _getSpinnerProcessTracingChartData } from "../spinner/index";
+import { _getSpinnerProcessTracingChartData, _getSpinnerQRBackwardTracingData } from "../spinner/index";
 import { formatDataForSpinnerProcess, formatDataFromKnitter } from "../../util/tracing-chart-data-formatter";
 import Country from "../../models/country.model";
 import PhysicalTraceabilityDataKnitter from "../../models/physical-traceability-data-knitter.model";
@@ -1798,6 +1798,101 @@ const _getKnitterProcessTracingChartData = async (query: any) => {
   return formatDataFromKnitter(whereCondition[key], knitters);
 };
 
+const getKnitterBackwardTracingData = async (salesId:number) => {
+
+  const knitSale = await KnitSales.findOne({
+    attributes: [
+      "id",
+      "date",
+      "buyer_type",
+      "buyer_id",
+      "invoice_no",
+      "batch_lot_no",
+      "total_yarn_qty",
+      "fabric_type",
+      "total_fabric_weight",
+      "reel_lot_no",
+      "knitter_id",
+    ],
+    include: [
+      {
+        model: Knitter,
+        as: "knitter",
+        attributes: ["id", "name", "address", 'longitude', 'latitude', 'org_logo', 'org_photo'],
+      },
+    ],
+    where: {
+      id: salesId,
+    },
+    // raw: true // Return raw data
+  });
+
+  const knitterChart = await KnitFabricSelection.findAll({
+    where: { sales_id: salesId }
+  });
+
+  const processIds = knitterChart
+  ? knitterChart.map((obj: any) => obj.dataValues.fabric_id)
+  : [];
+
+  let knitterProcess = await KnitProcess.findAll({
+    where: { id: {
+              [Op.in]: processIds,
+            },},
+  });
+
+  // Fetching yarn_ids from KnitYarnSelection for each KnitProcess
+  knitterProcess = await Promise.all(
+    knitterProcess.map(async (el: any) => {
+      el = el.toJSON();
+
+      let knitYarnIds = await KnitYarnSelection.findAll({
+        where: {
+          sales_id: el.id,
+        }
+      });
+
+      // Fetch spin sales for each yarn_id in KnitYarnSelection
+      if(knitYarnIds && knitYarnIds.length >0){
+        el.spinData = await Promise.all(
+          knitYarnIds.map(async (knitSeleItem: any) => {
+            if( knitSeleItem.yarn_id){
+              const knitSale = await _getSpinnerQRBackwardTracingData(knitSeleItem.yarn_id)
+              return {
+               ...knitSale, type: 'Spinner'
+              };
+            }
+          })
+        );
+      }
+      return el;
+    })
+  );
+
+  const uniqueRecords = new Map();
+
+    // Flatten all fabric charts and deduplicate
+    const allFabricCharts = knitterProcess.flatMap((item: any) => item.spinData || []);
+
+    allFabricCharts.forEach((record: any) => {
+      if (record.uniqueId && !uniqueRecords.has(record.uniqueId)) {
+        uniqueRecords.set(record.uniqueId, record);
+      } else if (!record.uniqueId) {
+        // Fallback deduplication for records without uniqueId
+        const fallbackKey = JSON.stringify({
+          id: record.id,
+          type: record.type,
+          name: record.name || record.processor_name
+        });
+        if (!uniqueRecords.has(fallbackKey)) {
+          uniqueRecords.set(fallbackKey, record);
+        }
+      }
+    });
+
+  return {...knitSale?.dataValues, children: Array.from(uniqueRecords.values())}; 
+};
+
 const getKnitterProcessTracingChartData = async (
   req: Request,
   res: Response
@@ -2260,5 +2355,6 @@ export {
   chooseFabricProcess,
   getKnitterProcessTracingChartData,
   exportKnitterTransactionList,
-  _getKnitterProcessTracingChartData
+  _getKnitterProcessTracingChartData,
+  getKnitterBackwardTracingData
 };

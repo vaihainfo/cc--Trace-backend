@@ -4153,7 +4153,225 @@ const updateStatusLintSales = async (req: Request, res: Response) => {
   }
 };
 
+const _getGinnerBackwardQRTracingData = async (
+  salesId: number, isGinToGin: boolean = false
+) => {
+  try {
+    let ginSales = await GinSales.findOne({
+          attributes: [
+            "id",
+            "date",
+            "buyer",
+            "invoice_no",
+            "lot_no",
+            "total_qty",
+            "no_of_bales",
+            "press_no",
+            "reel_lot_no",
+            "ginner_id",
+          ],
+          include: [
+            {
+              model: Ginner,
+              as: "ginner",
+              attributes: ["id", "name", "address", 'longitude', 'latitude', 'org_logo', 'org_photo'],
+            },
+          ],
+          where: {
+            id: salesId,
+          },
+        });
 
+    let include = [
+      {
+        model: Ginner,
+        as: "ginner",
+        attributes: ['id', 'name'], // Only fetch necessary fields
+      },
+    ];
+
+    let ginBaleId = await BaleSelection.findAll({
+        where: {
+          sales_id: salesId,
+          // gin_to_gin_sale: {[Op.not]: true}  
+        },
+        attributes: ["id", "bale_id"],
+      });
+
+    let ginProcessIds = await GinBale.findAll({
+      where: {
+        id: ginBaleId.map((obj: any) => obj.dataValues.bale_id),
+      },
+      attributes: ["id", "process_id", "is_gin_to_gin_sale"],
+    });
+
+    let ginToGin = ginProcessIds.filter(
+        (obj: any) => obj.dataValues.is_gin_to_gin_sale && obj.dataValues.process_id
+      );
+
+
+    //  GIN TOO GIN CASE
+    if(ginToGin && ginToGin.length > 0 && !isGinToGin){
+          let gintoGinSaleId = await GinToGinSale.findAll({
+            where: {
+              bale_id: ginToGin.map((obj: any) => obj.dataValues.id),
+              process_id: ginToGin.map((obj: any) => obj.dataValues.process_id),
+            },
+            attributes: [[
+              Sequelize.literal('DISTINCT "sales_id"'),
+              "sales_id"
+            ]],
+          });
+
+          if(gintoGinSaleId && gintoGinSaleId.length > 0){
+            let ginToGinSales =  await Promise.all(
+              gintoGinSaleId.map(async (lintSeleItem: any) => {
+                if(lintSeleItem?.dataValues?.sales_id){
+                  let ginToGinSale = await _getGinnerBackwardQRTracingData(lintSeleItem?.dataValues?.sales_id, true)
+                return {
+                    ...ginToGinSale, type: 'Ginner'
+                    };
+                }
+              })
+            );
+
+            const uniqueGinToGinRecords = new Map();
+
+             ginToGinSales.forEach((record: any) => {
+              if (record.uniqueId && !uniqueGinToGinRecords.has(record.uniqueId)) {
+                uniqueGinToGinRecords.set(record.uniqueId, record);
+              } else if (!record.uniqueId) {
+                // Fallback deduplication for records without uniqueId
+                const fallbackKey = JSON.stringify({
+                  id: record.id,
+                  type: record.type,
+                  name: record.name || record.processor_name
+                });
+                if (!uniqueGinToGinRecords.has(fallbackKey)) {
+                  uniqueGinToGinRecords.set(fallbackKey, record);
+                }
+              }
+            });
+
+            return{...ginSales?.dataValues, children: Array.from(uniqueGinToGinRecords.values())};
+          }
+        }
+
+      // simple GIn to Spin case
+    let gin_process_ids = ginProcessIds.map(
+          (obj: any) => obj.dataValues.process_id
+        );
+
+    const batchSize = 100;
+    let offset = 0;
+    let allGinData: any[] = [];
+
+    while (true) {
+      let ginBatch = await GinProcess.findAll({
+        where: { id: {
+          [Op.in]: gin_process_ids,
+        }},
+        include: include,
+        order: [["id", "desc"]],
+        limit: batchSize,
+        offset: offset,
+        attributes: ['id', 'reel_lot_no', 'heap_number'] // Only fetch necessary fields
+      });
+
+      if (ginBatch.length === 0) break;
+
+      offset += batchSize;
+
+      let ginWithTransactions = await Promise.all(
+        ginBatch.map(async (el: any) => {
+          el = el.toJSON();
+          let cottonTransactions = await CottonSelection.findAll({
+            where: {
+              process_id: el.id
+            },
+            attributes: ['id', 'process_id', 'transaction_id'] // Only fetch necessary fields
+          });
+
+          let heapTransactions = await heapSelection.findAll({
+            where: {
+              process_id: el.id
+            },
+            attributes: ['id', 'process_id', 'transaction_id'] // Only fetch necessary fields
+          });
+          let transactionIds: any = [...cottonTransactions, ...heapTransactions].map((pt: any) => pt.transaction_id)
+
+          el.transaction = await sequelize.query(`
+            SELECT 
+              SUM(CAST(qty_purchased AS DOUBLE PRECISION)) AS frmr_total_qty_purchased,
+              SUM(qty_stock) AS frmr_total_qty_stock,
+              ARRAY_AGG(DISTINCT t.id) AS transaction_ids,
+              ARRAY_AGG(DISTINCT TO_CHAR(t.date, 'DD-MM-YYYY')) AS transaction_dates,
+              ARRAY_AGG(DISTINCT v.village_name) AS village_names,
+              ARRAY_AGG(DISTINCT s.state_name) AS state_names,
+              ARRAY_AGG(DISTINCT p.program_name) AS program_names,
+              'farm_group' AS type,
+              ARRAY_AGG(DISTINCT jsonb_build_object(
+                'id', fg.id,
+                'name', fg.name,
+                'status', fg.status,
+                'brand_id', fg.brand_id,
+                'latitude', fg.latitude,
+                'longitude', fg.longitude,
+                'season_id', fg.season_id,
+                'createdAt', fg."createdAt",
+                'updatedAt', fg."updatedAt"
+              )) AS farmer_groups
+            FROM
+              transactions t
+            LEFT JOIN
+              villages v ON t.village_id = v.id
+            LEFT JOIN
+              programs p ON t.program_id = p.id
+            LEFT JOIN
+              states s ON t.state_id = s.id
+            LEFT JOIN
+              farmers fr ON t.farmer_id = fr.id
+            LEFT JOIN
+              farm_groups fg ON fr."farmGroup_id" = fg.id
+            WHERE t.id IN (${transactionIds.flat().join(',')})
+                        `, {
+        type: sequelize.QueryTypes.SELECT,
+      })
+
+          return el;
+        })
+      );
+   
+      allGinData = allGinData.concat(ginWithTransactions);
+    }
+
+    const uniqueRecords = new Map();
+
+    // Flatten all fabric charts and deduplicate
+    const allFabricCharts = allGinData.flatMap((item: any) => item.transaction || []);
+
+    allFabricCharts.forEach((record: any) => {
+      if (record.uniqueId && !uniqueRecords.has(record.uniqueId)) {
+        uniqueRecords.set(record.uniqueId, record);
+      } else if (!record.uniqueId) {
+        // Fallback deduplication for records without uniqueId
+        const fallbackKey = JSON.stringify({
+          id: record.transaction_ids,
+          type: record.type,
+        });
+        if (!uniqueRecords.has(fallbackKey)) {
+          uniqueRecords.set(fallbackKey, record);
+        }
+      }
+    });
+
+    return {...ginSales?.dataValues, children: Array.from(uniqueRecords.values())};
+  } catch (error) {
+    console.log(error);
+    // logger.error(`ERROR - ${error} | CHAIN MGMT REEL - ${reelLotNo}`);
+    return false
+  }
+};
 
 export {
   createGinnerProcess,
@@ -4197,4 +4415,5 @@ export {
   fetchGinLintList,
   updateStatusLintSales,
   getMappedVillages,
+  _getGinnerBackwardQRTracingData
 };
