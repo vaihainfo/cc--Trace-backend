@@ -2792,7 +2792,7 @@ const getGarmentTraceabilityQR = async (req: Request, res: Response) => {
     const uniqueRecords = new Map();
 
     // Flatten all fabric charts and deduplicate
-    const allFabricCharts = garmentProcess.flatMap((item: any) => item.fabricChart || []);
+    const allFabricCharts = garmentProcess.flatMap((item: any) => item.fabricChart || []).filter((item: any) => item !== null || item !== undefined);
 
     allFabricCharts.forEach((record: any) => {
       if (record.uniqueId && !uniqueRecords.has(record.uniqueId)) {
