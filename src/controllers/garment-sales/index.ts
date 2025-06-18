@@ -2757,7 +2757,7 @@ const getGarmentTraceabilityQR = async (req: Request, res: Response) => {
 
       const fabricChartPromises = garmentSelection?.map(async (process: any) => {
         const { processor, fabric_id } = process?.dataValues;
-        let el: any = {};
+        let el: any = null;
 
         if (['dying', 'printing', 'washing', 'compacting'].includes(processor)) {
           if (fabric_id) {
