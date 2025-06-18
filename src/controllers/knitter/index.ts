@@ -1859,6 +1859,10 @@ const getKnitterBackwardTracingData = async (salesId:number) => {
             },},
   });
 
+  if(!knitterProcess){
+    return {...knitSale?.dataValues, children: []};
+  }
+
   // Fetching yarn_ids from KnitYarnSelection for each KnitProcess
   knitterProcess = await Promise.all(
     knitterProcess.map(async (el: any) => {

@@ -2049,6 +2049,10 @@ const _getWeaverBackwardQRTracingData = async (
             }},
   });
 
+  if(!weaverProcess){
+    return {...weavSales?.dataValues, children: []};
+  }
+
   weaverProcess = await Promise.all(
     weaverProcess.map(async (el: any) => {
       el = el.toJSON();

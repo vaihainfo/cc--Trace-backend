@@ -2745,6 +2745,10 @@ const getGarmentTraceabilityQR = async (req: Request, res: Response) => {
           ] 
         });
 
+    if(!garmentProcess){
+      return {...sales?.dataValues, children: []};
+    }
+
     garmentProcess = await Promise.all(garmentProcess?.map(async (el: any) => {
       el = el?.toJSON();
       let fabricChart: any;

@@ -4026,6 +4026,10 @@ const _getSpinnerQRBackwardTracingData = async (salesId:number) => {
             }},
     });
 
+  if(!batchSpinData){
+    return {...spinSale?.dataValues, children: []};
+  }
+
   let spinnerProcess = await Promise.all(
     batchSpinData.map(async (spin: any) => {
       spin = spin.toJSON();
@@ -4143,6 +4147,10 @@ const _getSpinToSpinQRBackwardTracingData = async (salesId:number) => {
               [Op.in]: processIds,
             }},
     });
+
+  if(!batchSpinData){
+    return {...spinToSpinSales?.dataValues, children: []};
+  }
 
   let spinnerProcess = await Promise.all(
     batchSpinData.map(async (spin: any) => {
