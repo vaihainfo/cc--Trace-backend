@@ -34,6 +34,8 @@ import FarmGroup from "../../models/farm-group.model";
 import Transaction from "../../models/transaction.model";
 import GinSales from "../../models/gin-sales.model";
 import Ginner from "../../models/ginner.model";
+import State from "../../models/state.model";
+import District from "../../models/district.model";
 
 const createKnitterProcess = async (req: Request, res: Response) => {
   try {
@@ -1819,6 +1821,18 @@ const getKnitterBackwardTracingData = async (salesId:number) => {
         model: Knitter,
         as: "knitter",
         attributes: ["id", "name", "address", 'longitude', 'latitude', 'org_logo', 'org_photo'],
+        include: [{
+          model: Country,
+          as: "country",
+        },
+        {
+          model: State,
+          as: "state",
+        },
+        {
+          model: District,
+          as: "district",
+        }]
       },
     ],
     where: {
@@ -1826,6 +1840,10 @@ const getKnitterBackwardTracingData = async (salesId:number) => {
     },
     // raw: true // Return raw data
   });
+
+  if(!knitSale){
+    return null
+  }
 
   const knitterChart = await KnitFabricSelection.findAll({
     where: { sales_id: salesId }
@@ -1858,9 +1876,11 @@ const getKnitterBackwardTracingData = async (salesId:number) => {
           knitYarnIds.map(async (knitSeleItem: any) => {
             if( knitSeleItem.yarn_id){
               const knitSale = await _getSpinnerQRBackwardTracingData(knitSeleItem.yarn_id)
-              return {
-               ...knitSale, type: 'Spinner'
-              };
+              if(knitSale){
+                return {
+                 ...knitSale, type: 'Spinner'
+                };
+              }
             }
           })
         );

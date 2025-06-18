@@ -29,6 +29,8 @@ import { encrypt, generateOnlyQrCode } from "../../provider/qrcode";
 import { _getSpinnerProcessTracingChartData } from '../spinner/index';
 import { formatDataFromKnitter, formatDataFromWeaver, formartDataForFabric } from '../../util/tracing-chart-data-formatter';
 import SpinSales from '../../models/spin-sales.model';
+import { getKnitterBackwardTracingData } from "../knitter";
+import { _getWeaverBackwardQRTracingData } from "../weaver";
 /**
  * Dying Dashboard for fabric
  */
@@ -3980,6 +3982,431 @@ const exportCompactingTransactionList = async (req: Request, res: Response) => {
 
   }
 };
+const _getFabricBackwardTracingChartData = async (type: any, id: any) => {
+  let Model;
+  let Sales: any;
+  let JoinConditon: any;
+  let addedQuery: any;
+  let processorType: any;
+  switch (type) {
+    case 'dying': Model = 'dying_fabric_selections'; Sales = 'dying_sales'; JoinConditon = 'dying_id'; processorType = "Dying"; break;
+    case 'printing': Model = 'printing_fabric_selections'; Sales = 'printing_sales'; JoinConditon = 'printing_id'; processorType = "Printing"; break;
+    case 'washing': Model = 'washing_fabric_selections'; Sales = 'washing_sales'; JoinConditon = 'washing_id'; processorType = "Washing"; break;
+    case 'compacting': Model = 'compacting_fabric_selections'; Sales = 'compacting_sales'; JoinConditon = 'compacting_id'; processorType = "Compacting"; break;
+  };
+
+
+  switch (type) {
+    case 'dying':
+      addedQuery = `
+            ARRAY_AGG(CAST(CASE 
+                WHEN LOWER("fabric_selections"."process_type") = 'knitter'
+                THEN "fabric_selections"."process_id" 
+                ELSE NULL END AS INTEGER) 
+            ) FILTER (WHERE LOWER("fabric_selections"."process_type") = 'knitter') 
+            AS "knit_sales_ids",
+            ARRAY_AGG(CAST(CASE 
+                WHEN LOWER("fabric_selections"."process_type") = 'weaver' 
+                THEN "fabric_selections"."process_id" 
+                ELSE NULL END AS INTEGER) 
+            ) FILTER (WHERE LOWER("fabric_selections"."process_type") = 'weaver') 
+            AS "weav_sales_ids"`;
+      break;
+    case 'printing':
+      addedQuery = `
+            ARRAY_AGG(CAST(CASE 
+                WHEN LOWER("fabric_selections"."process_type") = 'washing_sales'
+                THEN "fabric_selections"."process_id" 
+                ELSE NULL END AS INTEGER) 
+            ) FILTER (WHERE LOWER("fabric_selections"."process_type") = 'washing_sales') 
+            AS "wash_sales_ids"`;
+      break;
+    case 'washing':
+      addedQuery = `
+            ARRAY_AGG(CAST(CASE 
+                WHEN LOWER("fabric_selections"."process_type") = 'knitter'
+                THEN "fabric_selections"."process_id" 
+                ELSE NULL END AS INTEGER) 
+            ) FILTER (WHERE LOWER("fabric_selections"."process_type") = 'knitter') 
+            AS "knit_sales_ids",
+            ARRAY_AGG(CAST(CASE 
+                WHEN LOWER("fabric_selections"."process_type") = 'weaver' 
+                THEN "fabric_selections"."process_id" 
+                ELSE NULL END AS INTEGER) 
+            ) FILTER (WHERE LOWER("fabric_selections"."process_type") = 'weaver') 
+            AS "weav_sales_ids",
+            ARRAY_AGG(CAST(CASE 
+                WHEN LOWER("fabric_selections"."process_type") = 'dying' 
+                THEN "fabric_selections"."process_id" 
+                ELSE NULL END AS INTEGER) 
+            ) FILTER (WHERE LOWER("fabric_selections"."process_type") = 'dying') 
+            AS "dying_sales_ids"`;
+      break;
+    case 'compacting':
+      addedQuery = `
+            ARRAY_AGG(CAST(CASE 
+                WHEN LOWER("fabric_selections"."process_type") = 'dying'
+                THEN "fabric_selections"."process_id" 
+                ELSE NULL END AS INTEGER) 
+            ) FILTER (WHERE LOWER("fabric_selections"."process_type") = 'dying') 
+            AS "dying_sales_ids",
+            ARRAY_AGG(CAST(CASE 
+                WHEN LOWER("fabric_selections"."process_type") = 'washing' 
+                THEN "fabric_selections"."process_id" 
+                ELSE NULL END AS INTEGER) 
+            ) FILTER (WHERE LOWER("fabric_selections"."process_type") = 'washing') 
+            AS "wash_sales_ids",
+            ARRAY_AGG(CAST(CASE 
+                WHEN LOWER("fabric_selections"."process_type") = 'printing' 
+                THEN "fabric_selections"."process_id" 
+                ELSE NULL END AS INTEGER) 
+            ) FILTER (WHERE LOWER("fabric_selections"."process_type") = 'printing') 
+            AS "print_sales_ids"`;
+      break;
+  }
+
+  let whereClause = `WHERE fabricprocess.id = ${id}`
+
+  let [fabrics] = await sequelize.query(`
+    SELECT 
+        "fabricprocess"."id",
+        "fabricprocess"."date" AS "date",
+        "fabricprocess"."createdAt" AS "createdAt",
+        "fabricprocess"."batch_lot_no" AS "batch_lot_no",
+        "fabricprocess"."invoice_no" AS "invoice_no",
+        "fabricprocess"."total_fabric_quantity" AS "total_fabric_quantity",
+        "fabricprocess"."fabric_net_weight" AS "fabric_net_weight",
+        "d"."id" AS "district_id",
+        "d"."district_name" AS "district_name",
+        "s"."id" AS "state_id",
+        "s"."state_name" AS "state_name",
+        "c"."id" AS "country_id",
+        "c"."county_name" AS "country_name",
+        "fabricprocess"."qr" AS "qr",
+        '${processorType}' AS type,
+        to_jsonb(fabric) AS fabric,
+        ${addedQuery}
+    FROM ${Model} fabric_selections
+    INNER JOIN ${Sales} AS "fabricprocess" ON "fabric_selections"."sales_id" = "fabricprocess"."id"
+    LEFT JOIN "fabrics" AS "fabric" ON "fabricprocess"."${JoinConditon}" = "fabric"."id"
+    LEFT JOIN "districts" AS "d" ON "fabric"."district_id" = "d"."id"
+    LEFT JOIN "states" AS "s" ON "fabric"."state_id" = "s"."id"
+    LEFT JOIN "countries" AS "c" ON "fabric"."country_id" = "c"."id"
+    ${whereClause}
+    GROUP BY 
+        "fabricprocess"."id",
+        "fabric"."id","d"."id", "s"."id", "c"."id";
+`);
+
+  let data: any = {};
+
+  if (fabrics && fabrics[0]) {
+    data = {
+      ...fabrics[0],
+    }
+
+    if (type === 'dying') {
+      let ndata = await getBackTraceDyingData(fabrics);
+
+      data = {
+        ...data,
+        children: ndata
+      }
+    }
+
+    if (type === 'washing') {
+      let ndata = await getBackTraceWashData(fabrics);
+
+      data = {
+        ...data,
+        children: ndata
+      }
+    }
+
+    if (type === 'printing') {
+      let ndata = await getBackTracePrintData(fabrics);
+
+      data = {
+        ...data,
+        children: ndata
+      }
+    }
+
+    if (type === 'compacting') {
+      if (fabrics && fabrics[0]) {
+        if (fabrics[0].dying_sales_ids && fabrics[0].dying_sales_ids.length > 0) {
+          let [compactFabrics] = await sequelize.query(`
+            SELECT 
+                        "fabricprocess"."id" AS "fabricprocess_id",
+                        "fabricprocess"."date" AS "date",
+                        "fabricprocess"."createdAt" AS "createdAt",
+                        "fabricprocess"."batch_lot_no" AS "batch_lot_no",
+                        "fabricprocess"."invoice_no" AS "invoice_no",
+                        "fabricprocess"."total_fabric_quantity" AS "total_fabric_quantity",
+                        "fabricprocess"."fabric_net_weight" AS "fabric_net_weight",
+                        "d"."id" AS "district_id",
+                        "d"."district_name" AS "district_name",
+                        "s"."id" AS "state_id",
+                        "s"."state_name" AS "state_name",
+                        "c"."id" AS "country_id",
+                        "c"."county_name" AS "country_name",
+                        "fabricprocess"."qr" AS "qr",
+                        'Dying' AS type,
+                        to_jsonb(fabric) AS fabric,
+                        ARRAY_AGG(CAST(CASE 
+                            WHEN LOWER("fabric_selections"."process_type") = 'knitter'
+                            THEN "fabric_selections"."process_id" 
+                            ELSE NULL END AS INTEGER) 
+                        ) FILTER (WHERE LOWER("fabric_selections"."process_type") = 'knitter') 
+                        AS "knit_sales_ids",
+                        ARRAY_AGG(CAST(CASE 
+                            WHEN LOWER("fabric_selections"."process_type") = 'weaver' 
+                            THEN "fabric_selections"."process_id" 
+                            ELSE NULL END AS INTEGER) 
+                        ) FILTER (WHERE LOWER("fabric_selections"."process_type") = 'weaver') 
+                        AS "weav_sales_ids"
+                        FROM dying_fabric_selections fabric_selections
+                        INNER JOIN dying_sales AS "fabricprocess" ON "fabric_selections"."sales_id" = "fabricprocess"."id"
+                        LEFT JOIN "fabrics" AS "fabric" ON "fabricprocess"."dying_id" = "fabric"."id"
+                        LEFT JOIN "districts" AS "d" ON "fabric"."district_id" = "d"."id"
+                        LEFT JOIN "states" AS "s" ON "fabric"."state_id" = "s"."id"
+                        LEFT JOIN "countries" AS "c" ON "fabric"."country_id" = "c"."id"
+                         WHERE fabric_selections.sales_id IN (${fabrics[0].dying_sales_ids})
+                        GROUP BY 
+                          "fabricprocess"."id",
+                          "fabric"."id","d"."id", "s"."id", "c"."id";`)
+    
+          if (compactFabrics) {
+            let dyingData = await getBackTraceDyingData(compactFabrics);
+            let ndata = [{
+              ...compactFabrics[0],
+              children: dyingData ? dyingData : []
+            }]
+
+            data = {
+              ...data,
+              children: ndata
+            }
+          }
+        }
+        if (fabrics[0].wash_sales_ids && fabrics[0].wash_sales_ids.length > 0) {
+          let ndata = await getBackTraceWashData(fabrics);
+          data = {
+              ...data,
+              children: ndata
+            }
+        }
+
+        if (fabrics[0].print_sales_ids && fabrics[0].print_sales_ids.length > 0) {
+          let ndata = await getBackTracePrintData(fabrics);
+            data = {
+              ...data,
+              children: ndata
+            }
+        }
+      }
+    }
+  }
+  return data
+}
+
+const getBackTraceDyingData = async (fabrics: any) => {
+  let data: any = [];
+  if (fabrics && fabrics[0]) {
+
+    let weavSales: any = [];
+    let knitSales: any = [];
+
+    if (fabrics[0].knit_sales_ids && fabrics[0].knit_sales_ids.length > 0) {
+      knitSales = await Promise.all(
+          fabrics[0].knit_sales_ids.map(async (knitSeleItem: any) => {
+            if( knitSeleItem){
+              const knitSale = await getKnitterBackwardTracingData(knitSeleItem)
+              if(knitSale){
+                return {
+                 ...knitSale, type: 'Knitter'
+                };
+              }
+            }
+          })
+        );
+    }
+
+    if (fabrics[0].weav_sales_ids && fabrics[0].weav_sales_ids.length > 0) {
+      weavSales = await Promise.all(
+          fabrics[0].weav_sales_ids.map(async (knitSeleItem: any) => {
+            if( knitSeleItem){
+              const weavSale = await _getWeaverBackwardQRTracingData(knitSeleItem)
+              if(weavSale){
+                return {
+                 ...weavSale, type: 'Weaver'
+                };
+              }
+            }
+          })
+        );
+    }
+
+    data = [...knitSales, ...weavSales];
+  }
+  return data;
+}
+
+const getBackTraceWashData = async (fabrics: any) => {
+  let data: any = [];
+  if (fabrics && fabrics[0]) {
+    if (fabrics[0].dying_sales_ids && fabrics[0].dying_sales_ids.length > 0) {
+      let [washFabrics] = await sequelize.query(`
+        SELECT
+                    "fabricprocess"."id",
+                    "fabricprocess"."date" AS "date",
+                    "fabricprocess"."createdAt" AS "createdAt",
+                    "fabricprocess"."batch_lot_no" AS "batch_lot_no",
+                    "fabricprocess"."invoice_no" AS "invoice_no",
+                    "fabricprocess"."total_fabric_quantity" AS "total_fabric_quantity",
+                    "fabricprocess"."fabric_net_weight" AS "fabric_net_weight",
+                    "d"."id" AS "district_id",
+                    "d"."district_name" AS "district_name",
+                    "s"."id" AS "state_id",
+                    "s"."state_name" AS "state_name",
+                    "c"."id" AS "country_id",
+                    "c"."county_name" AS "country_name",
+                    "fabricprocess"."qr" AS "qr",
+                    'Dying' AS type,
+                    to_jsonb(fabric) AS fabric,
+                    ARRAY_AGG(CAST(CASE
+                          WHEN LOWER("fabric_selections"."process_type") = 'knitter'
+                          THEN "fabric_selections"."process_id"
+                          ELSE NULL END AS INTEGER))
+                    FILTER (WHERE "fabric_selections"."process_type" = 'Knitter')
+                    AS "knit_sales_ids",
+                    ARRAY_AGG(CAST(CASE
+                          WHEN LOWER("fabric_selections"."process_type") ='weaver'
+                          THEN "fabric_selections"."process_id"
+                          ELSE NULL END AS INTEGER))
+                    FILTER (WHERE "fabric_selections"."process_type" = 'Weaver')
+                    AS "weav_sales_ids"
+                    FROM dying_fabric_selections fabric_selections
+                    INNER JOIN dying_sales AS "fabricprocess" ON "fabric_selections"."sales_id" = "fabricprocess"."id"
+                    LEFT JOIN "fabrics" AS "fabric" ON "fabricprocess"."dying_id" = "fabric"."id"
+                    LEFT JOIN "districts" AS "d" ON "fabric"."district_id" = "d"."id"
+                    LEFT JOIN "states" AS "s" ON "fabric"."state_id" = "s"."id"
+                    LEFT JOIN "countries" AS "c" ON "fabric"."country_id" = "c"."id"
+                     WHERE fabric_selections.sales_id IN (${fabrics[0].dying_sales_ids})
+                    GROUP BY
+                        "fabricprocess"."id",
+                        "fabric"."id","d"."id", "s"."id", "c"."id";`)
+
+      if (washFabrics) {
+        let dyingData= await getBackTraceDyingData(washFabrics);
+        data.push({
+          ...washFabrics[0],
+          children: dyingData ? dyingData : []
+        })
+      }
+    }
+
+    let weavSales: any = [];
+    let knitSales: any = [];
+
+    if (fabrics[0].knit_sales_ids && fabrics[0].knit_sales_ids.length > 0) {
+      knitSales= await Promise.all(
+          fabrics[0].knit_sales_ids.map(async (knitSeleItem: any) => {
+            if( knitSeleItem){
+              const knitSale = await getKnitterBackwardTracingData(knitSeleItem)
+              if(knitSale){
+                return {
+                 ...knitSale, type: 'Knitter'
+                };
+              }
+            }
+          })
+        );
+    }
+
+    if (fabrics[0].weav_sales_ids && fabrics[0].weav_sales_ids.length > 0) {
+      weavSales = await Promise.all(
+          fabrics[0].weav_sales_ids.map(async (knitSeleItem: any) => {
+            if( knitSeleItem){
+              const weavSale = await _getWeaverBackwardQRTracingData(knitSeleItem)
+              if(weavSale){
+                return {
+                 ...weavSale, type: 'Weaver'
+                };
+              }
+            }
+          })
+        );
+    }
+
+    data = [...data, ...weavSales, ...knitSales];
+  }
+
+  return data;
+}
+
+const getBackTracePrintData = async (fabrics: any) => {
+  let data: any = [];
+  if (fabrics && fabrics[0]) {
+    if (fabrics[0].wash_sales_ids && fabrics[0].wash_sales_ids.length > 0) {
+      let [printFabrics] = await sequelize.query(`
+        SELECT 
+                    "fabricprocess"."id",
+                    "fabricprocess"."date" AS "date",
+                    "fabricprocess"."createdAt" AS "createdAt",
+                    "fabricprocess"."batch_lot_no" AS "batch_lot_no",
+                    "fabricprocess"."invoice_no" AS "invoice_no",
+                    "fabricprocess"."total_fabric_quantity" AS "total_fabric_quantity",
+                    "fabricprocess"."fabric_net_weight" AS "fabric_net_weight",
+                    "d"."id" AS "district_id",
+                    "d"."district_name" AS "district_name",
+                    "s"."id" AS "state_id",
+                    "s"."state_name" AS "state_name",
+                    "c"."id" AS "country_id",
+                    "c"."county_name" AS "country_name",
+                    "fabricprocess"."qr" AS "qr",
+                    'Washing' AS type,
+                    to_jsonb(fabric) AS fabric,
+                    ARRAY_AGG(CAST(CASE 
+                          WHEN LOWER("fabric_selections"."process_type") = 'knitter'
+                          THEN "fabric_selections"."process_id" 
+                          ELSE NULL END AS INTEGER)) 
+                    FILTER (WHERE "fabric_selections"."process_type" = 'Knitter') 
+                    AS "knit_sales_ids",
+                    ARRAY_AGG(CAST(CASE 
+                          WHEN LOWER("fabric_selections"."process_type") ='weaver' 
+                          THEN "fabric_selections"."process_id" 
+                          ELSE NULL END AS INTEGER)) 
+                    FILTER (WHERE "fabric_selections"."process_type" = 'Weaver') 
+                    AS "weav_sales_ids",
+                    ARRAY_AGG(CAST(CASE 
+                          WHEN LOWER("fabric_selections"."process_type") ='dying' 
+                          THEN "fabric_selections"."process_id" 
+                          ELSE NULL END AS INTEGER)) 
+                    FILTER (WHERE "fabric_selections"."process_type" = 'dying') 
+                    AS "dying_sales_ids"
+                    FROM washing_fabric_selections fabric_selections
+                    INNER JOIN washing_sales AS "fabricprocess" ON "fabric_selections"."sales_id" = "fabricprocess"."id"
+                    LEFT JOIN "fabrics" AS "fabric" ON "fabricprocess"."washing_id" = "fabric"."id"
+                    LEFT JOIN "districts" AS "d" ON "fabric"."district_id" = "d"."id"
+                    LEFT JOIN "states" AS "s" ON "fabric"."state_id" = "s"."id"
+                    LEFT JOIN "countries" AS "c" ON "fabric"."country_id" = "c"."id"
+                     WHERE fabric_selections.sales_id IN (${fabrics[0].wash_sales_ids})
+                    GROUP BY 
+                        "fabricprocess"."id",
+                        "fabric"."id","d"."id", "s"."id", "c"."id";`)
+
+      if (printFabrics) {
+        let washData = await getBackTraceWashData(printFabrics);
+        data.push({
+          ...printFabrics[0],
+          children: washData ? washData : []
+        })
+      }
+    }
+  }
+  return data;
+}
 
 export {
   fetchDyingTransactions,
@@ -4025,4 +4452,5 @@ export {
   exportPrintingTransactionList,
   exportWashingTransactionList,
   exportCompactingTransactionList,
+  _getFabricBackwardTracingChartData
 };

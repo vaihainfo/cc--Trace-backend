@@ -43,6 +43,9 @@ import GinToGinSale from "../../models/gin-to-gin-sale.model";
 import moment from "moment";
 // import SpinSelectedBlend from "../../models/spin_selected_blend";
 import SpinnerYarnOrderSales from "../../models/spinner-yarn-order-sales.model";
+import Country from "../../models/country.model";
+import District from "../../models/district.model";
+
 
 //create Spinner Process
 const createSpinnerProcess = async (req: Request, res: Response) => {
@@ -3930,12 +3933,29 @@ const _getSpinnerQRBackwardTracingData = async (salesId:number) => {
           model: Spinner,
           as: "spinner",
           attributes: ["id", "name", "address", 'longitude', 'latitude', 'org_logo', 'org_photo'],
+          include: [{
+              model: Country,
+              as: "country",
+            },
+            {
+              model: State,
+              as: "state",
+            },
+            {
+              model: District,
+              as: "district",
+            }]
         },
       ],
         where: {
         id: salesId,
       },
     });
+
+
+  if(!spinSale){
+    return null
+  }
 
 
   let spinProcessIds = await SpinProcessYarnSelection.findAll({
@@ -3946,6 +3966,58 @@ const _getSpinnerQRBackwardTracingData = async (salesId:number) => {
   const processIds = spinProcessIds
     ? spinProcessIds.map((obj: any) => obj.dataValues.spin_process_id)
     : [];
+
+  let spinComberIds = await ComberSelection.findAll({
+        where: {
+          process_id: spinProcessIds.map(
+            (obj: any) => obj?.dataValues?.spin_process_id
+          ),
+        },
+        attributes: ["id", "yarn_id"],
+        });
+
+    if(spinComberIds && spinComberIds.length > 0){
+      let spinToSpinSaleIds = await CombernoilGeneration.findAll({
+        where: {
+          id: spinComberIds?.map((obj: any) => obj.dataValues.yarn_id),
+        },
+        attributes: ["id", "sales_id"],
+      })
+
+      if(spinToSpinSaleIds && spinToSpinSaleIds.length > 0){
+        let spinToSpinSale =  await Promise.all(
+              spinToSpinSaleIds.map(async (lintSeleItem: any) => {
+                if(lintSeleItem?.dataValues?.sales_id){
+                  let ginToGinSale = await _getSpinToSpinQRBackwardTracingData(lintSeleItem?.dataValues?.sales_id)
+                  if(ginToGinSale){
+                    return {
+                        ...ginToGinSale, type: 'Spinner'
+                        };
+                    }
+                  }
+              })
+            );
+        const uniqueGinToGinRecords = new Map();
+
+        spinToSpinSale.forEach((record: any) => {
+        if (record.uniqueId && !uniqueGinToGinRecords.has(record.uniqueId)) {
+          uniqueGinToGinRecords.set(record.uniqueId, record);
+        } else if (!record.uniqueId) {
+          // Fallback deduplication for records without uniqueId
+          const fallbackKey = JSON.stringify({
+            id: record.id,
+            type: record.type,
+            name: record.name || record.processor_name
+          });
+          if (!uniqueGinToGinRecords.has(fallbackKey)) {
+            uniqueGinToGinRecords.set(fallbackKey, record);
+          }
+        }
+      });
+
+        return{...spinSale?.dataValues, children: Array.from(uniqueGinToGinRecords.values())};
+      }
+    }
 
   let batchSpinData = await 
     SpinProcess.findAll({
@@ -4003,6 +4075,124 @@ const _getSpinnerQRBackwardTracingData = async (salesId:number) => {
   });
 
   return{...spinSale?.dataValues, children: Array.from(uniqueRecords.values())}; 
+};
+
+const _getSpinToSpinQRBackwardTracingData = async (salesId:number) => {
+
+  const spinToSpinSales = await SpinCombernoilSale.findOne({
+          attributes: [
+            "id",
+            "date",
+            "buyer_type",
+            "buyer_id",
+            "invoice_no",
+            "batch_lot_no",
+            "total_qty",
+            "reel_lot_no",
+            "spinner_id",
+          ],
+          include: [
+            {
+              model: Spinner,
+              as: "spinner",
+              attributes: ["id", "name", "address", 'longitude', 'latitude', 'org_logo', 'org_photo'],
+              include: [{
+                model: Country,
+                as: "country",
+              },
+              {
+                model: State,
+                as: "state",
+              },
+              {
+                model: District,
+                as: "district",
+              }]
+            },
+          ],
+          where: {
+            id: salesId,
+          },
+        })
+
+    if(!spinToSpinSales){
+      return null
+    }
+
+  let spinComberIds = await CombernoilGeneration.findAll({
+      where: { sales_id: salesId },
+      attributes: ["id"],
+    });
+
+  let spinProcessIds = await ComberSelection.findAll({
+        where: {
+          yarn_id: spinComberIds.map(
+            (obj: any) => obj?.dataValues?.id
+          ),
+        },
+        attributes: ["id", "process_id"],
+        });
+
+  const processIds = spinProcessIds
+    ? spinProcessIds.map((obj: any) => obj.dataValues.process_id)
+    : [];
+
+  let batchSpinData = await 
+    SpinProcess.findAll({
+    where: { id: {
+              [Op.in]: processIds,
+            }},
+    });
+
+  let spinnerProcess = await Promise.all(
+    batchSpinData.map(async (spin: any) => {
+      spin = spin.toJSON();
+
+      // Fetch lintSele for spin
+      let lintIds = await LintSelections.findAll({
+        where: {
+          process_id: spin.id,
+        },
+      });
+
+      // Fetch ginSales for spin
+      spin.ginData = await Promise.all(
+        lintIds.map(async (lintSeleItem: any) => {
+          if(lintSeleItem.lint_id){
+            let ginSale = await _getGinnerBackwardQRTracingData(lintSeleItem.lint_id)
+          return {
+               ...ginSale, type: 'Ginner'
+              };
+          }
+        })
+      );
+
+      return spin;
+    })
+  );
+
+  const uniqueRecords = new Map();
+
+  // Flatten all fabric charts and deduplicate
+  const allFabricCharts = spinnerProcess.flatMap((item: any) => item.ginData || []);
+
+  allFabricCharts.forEach((record: any) => {
+    if (record.uniqueId && !uniqueRecords.has(record.uniqueId)) {
+      uniqueRecords.set(record.uniqueId, record);
+    } else if (!record.uniqueId) {
+      // Fallback deduplication for records without uniqueId
+      const fallbackKey = JSON.stringify({
+        id: record.id,
+        type: record.type,
+        name: record.name || record.processor_name
+      });
+      if (!uniqueRecords.has(fallbackKey)) {
+        uniqueRecords.set(fallbackKey, record);
+      }
+    }
+  });
+
+  return{...spinToSpinSales?.dataValues, children: Array.from(uniqueRecords.values())}; 
 };
 
 export {

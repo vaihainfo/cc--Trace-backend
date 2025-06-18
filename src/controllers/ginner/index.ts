@@ -31,6 +31,7 @@ import GinnerAllocatedVillage from "../../models/ginner-allocated-vilage.model";
 import moment from "moment";
 import GinToGinSale from "../../models/gin-to-gin-sale.model";
 import Block from "../../models/block.model";
+import District from "../../models/district.model";
 
 //create Ginner Process
 // const createGinnerProcess = async (req: Request, res: Response) => {
@@ -4175,12 +4176,28 @@ const _getGinnerBackwardQRTracingData = async (
               model: Ginner,
               as: "ginner",
               attributes: ["id", "name", "address", 'longitude', 'latitude', 'org_logo', 'org_photo'],
+              include: [{
+                model: Country,
+                as: "country",
+              },
+              {
+                model: State,
+                as: "state",
+              },
+              {
+                model: District,
+                as: "district",
+              }]
             },
           ],
           where: {
             id: salesId,
           },
         });
+
+    if(!ginSales){
+      return null
+    }
 
     let include = [
       {
@@ -4228,10 +4245,12 @@ const _getGinnerBackwardQRTracingData = async (
               gintoGinSaleId.map(async (lintSeleItem: any) => {
                 if(lintSeleItem?.dataValues?.sales_id){
                   let ginToGinSale = await _getGinnerBackwardQRTracingData(lintSeleItem?.dataValues?.sales_id, true)
-                return {
-                    ...ginToGinSale, type: 'Ginner'
-                    };
-                }
+                  if(ginToGinSale){
+                    return {
+                        ...ginToGinSale, type: 'Ginner'
+                        };
+                    }
+                  }
               })
             );
 

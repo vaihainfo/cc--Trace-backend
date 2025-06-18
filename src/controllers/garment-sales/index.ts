@@ -53,7 +53,7 @@ import Country from "../../models/country.model";
 import District from "../../models/district.model";
 import SpinProcess from "../../models/spin-process.model";
 import CottonMix from "../../models/cotton-mix.model";
-import { _getFabricProcessTracingChartData } from '../fabric/index';
+import { _getFabricProcessTracingChartData, _getFabricBackwardTracingChartData } from '../fabric/index';
 import { formatDataForGarment } from '../../util/tracing-chart-data-formatter';
 import PhysicalTraceabilityDataGarment from "../../models/physical-traceability-data-garment.model";
 import PhysicalTraceabilityDataGarmentSample from "../../models/physical-traceability-data-garment-sample.model";
@@ -2757,8 +2757,8 @@ const getGarmentTraceabilityQR = async (req: Request, res: Response) => {
 
         if (['dying', 'printing', 'washing', 'compacting'].includes(processor)) {
           if (fabric_id) {
-            let d = await _getFabricProcessTracingChartData(processor, fabric_id);
-            el = {...d, type: "Fabric"}
+            let d = await _getFabricBackwardTracingChartData(processor, fabric_id);
+            el = {...d}
           }
         }
         else if (processor === 'knitter' && fabric_id) {
@@ -2772,8 +2772,6 @@ const getGarmentTraceabilityQR = async (req: Request, res: Response) => {
             el = {...weaverSale, type: "Weaver"}
           }
         }
-
-        console.log("=============", el)
 
         return el;
       });

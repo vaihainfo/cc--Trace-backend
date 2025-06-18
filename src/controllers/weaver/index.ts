@@ -28,6 +28,8 @@ import Country from "../../models/country.model";
 import PhysicalTraceabilityDataWeaver from "../../models/physical-traceability-data-weaver.model";
 import Brand from "../../models/brand.model";
 import PhysicalTraceabilityDataWeaverSample from "../../models/physical-traceability-data-weaver-sample.model";
+import State from "../../models/state.model";
+import District from "../../models/district.model";
 
 const createWeaverProcess = async (req: Request, res: Response) => {
   try {
@@ -2008,6 +2010,18 @@ const _getWeaverBackwardQRTracingData = async (
         model: Weaver,
         as: "weaver",
         attributes: ["id", "name", "address", 'longitude', 'latitude', 'org_logo', 'org_photo'],
+        include: [{
+          model: Country,
+          as: "country",
+        },
+        {
+          model: State,
+          as: "state",
+        },
+        {
+          model: District,
+          as: "district",
+        }]
       },
     ],
     where: {
@@ -2015,6 +2029,10 @@ const _getWeaverBackwardQRTracingData = async (
     },
     // raw: true, // Return raw data
   });
+
+  if(!weavSales){
+    return null
+  }
 
   const weaverChart = await WeaverFabricSelection.findAll({
     where: { sales_id: salesId },
@@ -2046,9 +2064,11 @@ const _getWeaverBackwardQRTracingData = async (
         weavYarnIds.map(async (weavSeleItem: any) => {
           if( weavSeleItem.yarn_id){
               const knitSale = await _getSpinnerQRBackwardTracingData(weavSeleItem.yarn_id)
-              return {
-               ...knitSale, type: 'Spinner'
-              };
+              if(knitSale){
+                return {
+                 ...knitSale, type: 'Spinner'
+                };
+              }
             }
         }));
       }
