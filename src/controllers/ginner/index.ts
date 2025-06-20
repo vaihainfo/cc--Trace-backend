@@ -4169,6 +4169,7 @@ const _getGinnerBackwardQRTracingData = async (
             "no_of_bales",
             "press_no",
             "reel_lot_no",
+            "rate",
             "ginner_id",
           ],
           include: [
