@@ -30,14 +30,16 @@ import {
     exportGarmentTransactionList,
     getCOCDocumentData,
     updateCOCDoc,
-    deleteGarmentSales
+    deleteGarmentSales,
+    getGarmentTraceabilityQR
 } from "../../controllers/garment-sales";
 import accessControl from "../../middleware/access-control";
 import { Router } from "express";
 
 const router = Router();
 
-router.get('/get-map-tracebility', garmentTraceabilityMap);
+// router.get('/get-map-tracebility', garmentTraceabilityMap);
+router.get('/get-map-tracebility', getGarmentTraceabilityQR);
 
 router.use(accessControl);
 
