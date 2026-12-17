@@ -1,36 +1,22 @@
-
-name: Sync Repositories
-
+name: Backup full repo
 on:
   push:
-    branches:
-      - development
-
+  delete:
+  workflow_dispatch:
+concurrency:
+  group: backup-full-repo
 jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout source repository
-        uses: actions/checkout@v3
-        with:
-          token: ${{ secrets.SYNC_TOKEN }}
-          fetch-depth: 0
-
-      - name: Sync repositories
+      - name: Copy all branches and tags
+        env:
+          SOURCE_TOKEN: ${{ github.token }}
+          BACKUP_TOKEN: ${{ secrets.BACKUP_TOKEN }}
         run: |
-          # Configure git
-          git config --global user.name "GitHub Action"
-          git config --global user.email "action@github.com"
-          git config --global --add safe.directory /github/workspace
-          
-          # Add token to source URL
-          git remote set-url origin "https://${{ secrets.SYNC_TOKEN }}@github.com/vaihainfo/tracebalebackend.git"
-          
-          # Add destination repository
-          git remote add destination "https://${{ secrets.SYNC_TOKEN }}@github.com/vaihainfo/cc--Trace-backend.git"
-          
-          # Fetch all branches
-          git fetch origin
+          git clone --bare "https://x-access-token:${SOURCE_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" repo.git
+          cd repo.git
+          git push --force --prune "https://x-access-token:${BACKUP_TOKEN}@github.com/vaishnavivaiha/${GITHUB_REPOSITORY#*/}.git" "refs/heads/*:refs/heads/*" "refs/tags/*:refs/tags/*"
           
           # Push development branch to destination
           git checkout development
